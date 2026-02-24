@@ -1,0 +1,5 @@
+{
+  "name": "Cisco Meraki AI NOC Agent",
+  "description": "AI-powered network operations center dashboard for remediation planning",
+  "requestFramePermissions": []
+}
