@@ -45,8 +45,9 @@ export default function App() {
     if (!query.trim()) return;
 
     setStatus('generating');
-    setPlan(null);
-    setErrorMsg('');
+      setPlan(null);
+      setErrorMsg('');
+      setCurrentQueryId(null);
     addLog(`Initiating remediation sequence for query: "${query.substring(0, 30)}..."`);
 
     try {
@@ -57,12 +58,24 @@ export default function App() {
       });
 
       if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.details || 'Failed to initiate plan generation');
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const errData = await res.json();
+          throw new Error(errData.error || errData.details || 'Failed to initiate plan generation');
+        } else {
+          const text = await res.text();
+          // Extract a meaningful message from HTML or plain text
+          const match = text.match(/<title>(.*?)<\/title>/i);
+          throw new Error(match ? match[1] : `Server error (${res.status})`);
+        }
       }
 
-      addLog('Agent invoked successfully. Waiting for callback...');
-      setStatus('polling');
+      const data = await res.json();
+
+        addLog('Agent invoked successfully. Waiting for callback...');
+        if (data.warning) addLog(`⚠ ${data.warning}`);
+        if (data.queryId) setCurrentQueryId(data.queryId);
+        setStatus('polling');
     } catch (err: any) {
       console.error(err);
       setErrorMsg(err.message);
@@ -72,6 +85,7 @@ export default function App() {
   };
 
   const [serverMeta, setServerMeta] = useState<any>(null);
+  const [currentQueryId, setCurrentQueryId] = useState<string | null>(null);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -79,8 +93,8 @@ export default function App() {
     if (status === 'polling') {
       interval = setInterval(async () => {
         try {
-          // Polling the API endpoint (NOT the root)
-          const res = await fetch('/api/latest-plan');
+          const url = currentQueryId ? `/api/latest-plan?queryId=${currentQueryId}` : '/api/latest-plan';
+          const res = await fetch(url);
           
           // Check content type
           const contentType = res.headers.get("content-type");
@@ -99,7 +113,7 @@ export default function App() {
           if (data.plan) {
             setPlan(data.plan);
             setStatus('completed');
-            addLog(`Plan received from instance ${data.meta?.serverInstance}`);
+              addLog(`Plan received. Ready for review.`);
           } else {
             // addLog('Polling for plan...'); 
             // Don't spam logs
@@ -110,8 +124,8 @@ export default function App() {
       }, 3000);
     }
 
-    return () => clearInterval(interval);
-  }, [status]);
+      return () => clearInterval(interval);
+    }, [status, currentQueryId]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 font-sans selection:bg-emerald-500/30">
@@ -211,13 +225,7 @@ export default function App() {
         <div className="lg:col-span-8">
           <div className="bg-slate-900/50 border border-slate-800 rounded-xl p-1 shadow-lg backdrop-blur-sm min-h-[600px] flex flex-col relative">
             
-            {/* Server Meta Debug */}
-            {serverMeta && (
-              <div className="absolute top-2 right-2 text-[10px] text-slate-600 font-mono text-right z-10">
-                <div>Instance: {serverMeta.serverInstance}</div>
-                <div>Up since: {new Date(serverMeta.serverStartTime).toLocaleTimeString()}</div>
-              </div>
-            )}
+
 
             {/* Header */}
             <div className="p-5 border-b border-slate-800 flex items-center justify-between">
@@ -286,66 +294,120 @@ export default function App() {
                   </motion.div>
                 )}
 
-                {status === 'completed' && plan && (
-                  <motion.div 
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="space-y-6"
-                  >
-                    {/* Render the plan JSON nicely */}
-                    <div className="relative group">
-                      <div className="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button 
-                          onClick={() => {
-                            const text = plan.raw_output ? plan.raw_output : JSON.stringify(plan, null, 2);
-                            navigator.clipboard.writeText(text);
-                          }}
-                          className="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs px-2 py-1 rounded border border-slate-700 flex items-center gap-1"
-                        >
-                          <Terminal className="w-3 h-3" /> Copy JSON
-                        </button>
-                      </div>
-                      <div className="bg-slate-950 rounded-lg border border-slate-800 p-4 font-mono text-sm overflow-auto max-h-[600px] shadow-inner">
-                        <pre className="text-emerald-300 whitespace-pre-wrap break-all">
-                          {plan.raw_output ? plan.raw_output : JSON.stringify(plan, null, 2)}
-                        </pre>
-                      </div>
-                    </div>
-                    
-                    {/* If the plan has specific fields we can render them better, but for now raw JSON is safest as we don't know the exact schema */}
-                    {!plan.error && !plan.raw_output && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="bg-slate-800/30 p-4 rounded-lg border border-slate-700/50">
-                        <h4 className="text-sm font-medium text-slate-300 mb-2 flex items-center gap-2">
-                          <Lock className="w-4 h-4" />
-                          Security Impact
-                        </h4>
-                        <div className="h-2 bg-slate-700 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-500 w-1/3"></div>
-                        </div>
-                      </div>
-                      <div className="bg-slate-800/30 p-4 rounded-lg border border-slate-700/50">
-                        <h4 className="text-sm font-medium text-slate-300 mb-2 flex items-center gap-2">
-                          <Activity className="w-4 h-4" />
-                          Confidence Score
-                        </h4>
-                        <div className="h-2 bg-slate-700 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-500 w-3/4"></div>
-                        </div>
-                      </div>
-                    </div>
-                    )}
-
-                    {plan.error && (
+                  {status === 'completed' && plan && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="space-y-6"
+                    >
+                      {plan.error ? (
                         <div className="bg-red-500/10 border border-red-500/20 p-4 rounded-lg text-red-400 text-sm">
-                            <h4 className="font-bold flex items-center gap-2"><AlertTriangle className="w-4 h-4"/> Payload Error</h4>
-                            <p>{plan.error}</p>
-                            <p className="text-xs mt-2 text-slate-500">Check server logs for headers.</p>
+                          <h4 className="font-bold flex items-center gap-2"><AlertTriangle className="w-4 h-4" /> Payload Error</h4>
+                          <p>{plan.error}</p>
                         </div>
-                    )}
+                      ) : (
+                        <>
+                          {/* Plan Header */}
+                          <div className="space-y-1">
+                            <h2 className="text-xl font-bold text-white tracking-tight">{plan.plan_name}</h2>
+                            <p className="text-sm text-slate-400">{plan.incident_summary}</p>
+                          </div>
 
-                  </motion.div>
-                )}
+                          {/* Root Cause */}
+                          {plan.root_cause_hypothesis && (
+                            <div className="bg-amber-500/5 border border-amber-500/20 rounded-lg p-4">
+                              <div className="flex items-center gap-2 text-amber-400 font-mono text-xs uppercase tracking-wider mb-2">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                Root Cause Hypothesis
+                              </div>
+                              <p className="text-sm text-slate-300">{plan.root_cause_hypothesis}</p>
+                            </div>
+                          )}
+
+                          {/* Diagnostic Steps */}
+                          {plan.diagnostic_steps?.length > 0 && (
+                            <div>
+                              <div className="flex items-center gap-2 text-slate-400 font-mono text-xs uppercase tracking-wider mb-3">
+                                <Activity className="w-3.5 h-3.5" />
+                                Diagnostic Steps
+                              </div>
+                              <div className="space-y-3">
+                                {plan.diagnostic_steps.map((step: any, i: number) => (
+                                  <div key={i} className="flex gap-3">
+                                    <div className="flex-shrink-0 w-6 h-6 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-xs font-mono text-emerald-400">
+                                      {step.step_number ?? i + 1}
+                                    </div>
+                                    <div className="flex-1 bg-slate-800/40 rounded-lg p-3 border border-slate-700/50">
+                                      <p className="text-sm text-slate-200">{step.action}</p>
+                                      {step.meraki_api_reference && (
+                                        <code className="mt-1.5 block text-xs text-emerald-400 bg-slate-950 px-2 py-1 rounded font-mono">
+                                          {step.meraki_api_reference}
+                                        </code>
+                                      )}
+                                      {step.expected_result && (
+                                        <p className="mt-1.5 text-xs text-slate-500">{step.expected_result}</p>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Remediation Steps */}
+                          {plan.remediation_steps?.length > 0 && (
+                            <div>
+                              <div className="flex items-center gap-2 text-slate-400 font-mono text-xs uppercase tracking-wider mb-3">
+                                <Shield className="w-3.5 h-3.5" />
+                                Remediation Steps
+                              </div>
+                              <div className="space-y-3">
+                                {plan.remediation_steps.map((step: any, i: number) => (
+                                  <div key={i} className="flex gap-3">
+                                    <div className="flex-shrink-0 w-6 h-6 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-xs font-mono text-emerald-400">
+                                      {step.step_number ?? i + 1}
+                                    </div>
+                                    <div className="flex-1 bg-slate-800/40 rounded-lg p-3 border border-slate-700/50">
+                                      <p className="text-sm text-slate-200">{step.action}</p>
+                                      {step.meraki_api_reference && (
+                                        <code className="mt-1.5 block text-xs text-emerald-400 bg-slate-950 px-2 py-1 rounded font-mono">
+                                          {step.meraki_api_reference}
+                                        </code>
+                                      )}
+                                      {step.expected_result && (
+                                        <p className="mt-1.5 text-xs text-slate-500">{step.expected_result}</p>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Escalation */}
+                          {plan.escalation_path && (
+                            <div className="bg-slate-800/40 border border-slate-700/50 rounded-lg p-4">
+                              <div className="flex items-center gap-2 text-slate-400 font-mono text-xs uppercase tracking-wider mb-2">
+                                <Lock className="w-3.5 h-3.5" />
+                                Escalation Path
+                              </div>
+                              <p className="text-sm text-slate-300">{plan.escalation_path}</p>
+                            </div>
+                          )}
+
+                          {/* Copy raw JSON */}
+                          <div className="pt-2 flex justify-end">
+                            <button
+                              onClick={() => navigator.clipboard.writeText(JSON.stringify(plan, null, 2))}
+                              className="bg-slate-800 hover:bg-slate-700 text-slate-400 text-xs px-3 py-1.5 rounded border border-slate-700 flex items-center gap-1.5 transition-colors"
+                            >
+                              <Terminal className="w-3 h-3" /> Copy JSON
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </motion.div>
+                  )}
               </AnimatePresence>
             </div>
           </div>

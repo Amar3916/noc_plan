@@ -1,0 +1,7 @@
+{
+  "projectId": "a46776e6-182f-4b7e-8e43-eecf3c216283",
+  "createdAt": 1771911468220,
+  "version": "1.0",
+  "startupCommands": ["bun install; bun run build; npm run start"],
+  "templateId": "any"
+}
